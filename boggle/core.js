@@ -264,32 +264,20 @@ function getSettings() {
   let s = {};
   try { s = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch (e) {}
   return {
-    name: typeof s.name === 'string' ? s.name : '',
+    name: getPlayerName(),
     size: s.size === 5 ? 5 : 4,
     input: s.input === 'select' ? 'select' : 'drag',
   };
 }
 
+// The name lives in the shared profile (../profile.js) so every game sees it.
 function saveSettings(patch) {
   const s = Object.assign(getSettings(), patch);
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  if ('name' in patch) s.name = setPlayerName(patch.name);
+  const own = Object.assign({}, s);
+  delete own.name;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(own));
   return s;
-}
-
-// Prompt once for a name on pages that need one (solo/daily/multi).
-function ensurePlayerName() {
-  const s = getSettings();
-  if (s.name) return s.name;
-  let n = (window.prompt('What name should we show on leaderboards?') || '').trim().slice(0, 24);
-  if (!n) n = 'Player';
-  saveSettings({ name: n });
-  return n;
-}
-
-// Firebase keys forbid . # $ / [ ]; also normalize case so "gus" === "Gus".
-function nameKey(name) {
-  const k = name.trim().toLowerCase().replace(/[.#$/\[\]]/g, '').slice(0, 24);
-  return k || 'player';
 }
 
 /* ---------- Room codes ---------- */

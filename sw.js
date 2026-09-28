@@ -4,13 +4,14 @@
 // Phones re-fetch this file whenever the app is opened online; a changed
 // version triggers a background download of everything in PRECACHE, and the
 // menu page shows an "Update ready" banner to switch over.
-const CACHE = 'games-v13';
+const CACHE = 'games-v14';
 
 const PRECACHE = [
   './',
   './index.html',
   './manifest.json',
   './wakelock.js',
+  './profile.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-180.png',
@@ -60,6 +61,16 @@ const PRECACHE = [
   './scattergories/firebase-config.js',
   './settlers/',
   './sudoku/',
+  './wordtiles/',
+  './wordtiles/local.html',
+  './wordtiles/online.html',
+  './wordtiles/settings.html',
+  './wordtiles/style.css',
+  './wordtiles/core.js',
+  './wordtiles/engine.js',
+  './wordtiles/ui.js',
+  './wordtiles/words.js',
+  './wordtiles/firebase-config.js',
 ];
 
 self.addEventListener('install', (e) => {
@@ -102,7 +113,7 @@ self.addEventListener('fetch', (e) => {
         const wanted = url.origin === location.origin ||
           url.hostname.endsWith('fonts.googleapis.com') ||
           url.hostname.endsWith('fonts.gstatic.com') ||
-          url.hostname === 'www.gstatic.com'; // Firebase SDK for Boggle
+          url.hostname === 'www.gstatic.com'; // Firebase SDK for the online games
         if (cacheable && wanted) {
           const copy = resp.clone();
           caches.open(CACHE).then((c) => c.put(e.request, copy));

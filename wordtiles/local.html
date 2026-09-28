@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Word Tiles — Pass &amp; Play</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>Pass &amp; Play</h1>
+    <a class="back" href="index.html">← Word Tiles</a>
+  </div>
+
+  <!-- Setup -->
+  <div id="v-setup">
+    <div class="sub">One device, passed around the table</div>
+    <div class="panel" id="resume-panel" style="display:none">
+      <div class="lbl" style="margin-bottom:8px">Game in progress</div>
+      <div id="resume-desc" style="margin-bottom:10px"></div>
+      <button class="btn wide" id="resume">Resume</button>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <span class="lbl">Players:</span>
+        <button class="seg" data-n="2">2</button>
+        <button class="seg" data-n="3">3</button>
+        <button class="seg" data-n="4">4</button>
+      </div>
+      <div class="name-inputs" id="names"></div>
+      <button class="btn wide" id="start">Start game</button>
+      <div class="message" id="setup-msg"></div>
+      <div class="lbl center">Who goes first is picked at random.</div>
+    </div>
+  </div>
+
+  <!-- Game -->
+  <div id="v-game" style="display:none">
+    <div class="scores" id="scores"></div>
+    <div class="status" id="status"></div>
+    <div id="final-panel" class="panel" style="display:none">
+      <div id="final"></div>
+      <div class="spacer"></div>
+      <button class="btn wide" id="rematch">Play again, same players</button>
+      <div class="spacer"></div>
+      <button class="btn wide ghost" id="new-game">New game</button>
+    </div>
+    <div class="board-wrap" id="board-wrap"><div class="wt-board" id="board"></div></div>
+    <div class="preview" id="preview"></div>
+    <div class="rack" id="rack"></div>
+    <div class="actions">
+      <button class="btn" id="play">Play</button>
+      <button class="btn ghost" id="recall">Recall</button>
+      <button class="btn ghost" id="shuffle">Shuffle</button>
+    </div>
+    <div class="actions-2">
+      <button class="btn ghost" id="exchange">Exchange</button>
+      <button class="btn ghost" id="pass">Pass</button>
+      <button class="btn ghost" id="zoom">🔍 Zoom</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="panel tight">
+      <ul class="log" id="log"></ul>
+    </div>
+    <button class="btn wide danger" id="stop">End game now</button>
+  </div>
+</main>
+
+<div class="handoff" id="handoff" style="display:none">
+  <div class="lbl">Pass the device to</div>
+  <div class="who" id="handoff-who"></div>
+  <div class="last" id="handoff-last"></div>
+  <button class="btn" id="handoff-go" style="min-width:220px">Show my tiles</button>
+</div>
+
+<script src="words.js"></script>
+<script src="engine.js"></script>
+<script src="../profile.js"></script>
+<script src="core.js"></script>
+<script src="ui.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const SAVE_KEY = 'wordtiles-local-game';
+const NAMES_KEY = 'wordtiles-local-names';
+const settings = getSettings();
+
+let game = null;
+
+/* ---------- persistence ---------- */
+function loadGame() {
+  try { const g = JSON.parse(localStorage.getItem(SAVE_KEY)); return g ? WT.normalize(g) : null; } catch (e) { return null; }
+}
+function saveGame() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(game)); } catch (e) {}
+}
+
+/* ---------- setup ---------- */
+let count = 2;
+let names = (() => {
+  let n = [];
+  try { n = JSON.parse(localStorage.getItem(NAMES_KEY)) || []; } catch (e) {}
+  if (settings.name) n[0] = settings.name;
+  return n;
+})();
+
+function paintSetup() {
+  document.querySelectorAll('[data-n]').forEach((b) => b.classList.toggle('active', Number(b.dataset.n) === count));
+  const box = $('names');
+  box.innerHTML = '';
+  for (let i = 0; i < count; i++) {
+    const inp = document.createElement('input');
+    inp.className = 'text';
+    inp.maxLength = 24;
+    inp.placeholder = `Player ${i + 1}`;
+    inp.value = names[i] || '';
+    inp.oninput = () => { names[i] = inp.value; };
+    box.appendChild(inp);
+  }
+  const saved = loadGame();
+  $('resume-panel').style.display = saved && !saved.ended ? '' : 'none';
+  if (saved && !saved.ended) {
+    $('resume-desc').textContent = saved.players.map((p) => `${p.name} ${p.score}`).join(' · ') +
+      ` — ${saved.players[saved.current].name}’s turn`;
+  }
+}
+document.querySelectorAll('[data-n]').forEach((b) => { b.onclick = () => { count = Number(b.dataset.n); paintSetup(); }; });
+
+function startGame(players) {
+  game = WT.newGame(players.map((name, i) => ({ id: 'p' + i, name })));
+  saveGame();
+  showGame(true);
+}
+
+$('start').onclick = () => {
+  const list = Array.from({ length: count }, (_, i) => (names[i] || '').trim().slice(0, 24) || `Player ${i + 1}`);
+  const seen = new Set(list.map((n) => n.toLowerCase()));
+  if (seen.size !== list.length) {
+    $('setup-msg').textContent = 'Give everyone a different name.';
+    $('setup-msg').className = 'message err';
+    return;
+  }
+  try { localStorage.setItem(NAMES_KEY, JSON.stringify(list)); } catch (e) {}
+  startGame(list);
+};
+$('resume').onclick = () => { game = loadGame(); showGame(true); };
+
+/* ---------- game ---------- */
+const ui = createGameUI({
+  boardWrap: $('board-wrap'), board: $('board'), rack: $('rack'), preview: $('preview'),
+  play: $('play'), recall: $('recall'), shuffle: $('shuffle'),
+  exchange: $('exchange'), pass: $('pass'), zoom: $('zoom'),
+}, {
+  isWord,
+  preview: settings.preview,
+  onPlay: async (pl) => apply(WT.play(game, pl, isWord)),
+  onExchange: async (tiles) => apply(WT.exchange(game, tiles)),
+  onPass: async () => apply(WT.pass(game)),
+});
+
+function apply(res) {
+  if (!res.ok) return res.error;
+  game = res.state;
+  saveGame();
+  showGame(true);
+  return null;
+}
+
+function showGame(handoff) {
+  $('v-setup').style.display = 'none';
+  $('v-game').style.display = '';
+  const ended = !!game.ended;
+  const seat = ended ? -1 : game.current;
+  renderScores($('scores'), game, -1);
+  renderLog($('log'), game);
+  $('final-panel').style.display = ended ? '' : 'none';
+  if (ended) renderFinal($('final'), game);
+  $('status').textContent = ended ? 'Game over' : `${game.players[game.current].name}’s turn`;
+  $('status').className = 'status' + (ended ? '' : ' mine');
+  $('stop').style.display = ended ? 'none' : '';
+  ui.update(game, seat, !ended);
+  if (handoff && !ended && settings.hideRack && game.players.length > 1) showHandoff();
+}
+
+function showHandoff() {
+  const last = game.log[game.log.length - 1];
+  $('handoff-who').textContent = game.players[game.current].name;
+  $('handoff-last').textContent = last ? WT.describe(game, last) : 'First move — cover the ★ in the middle.';
+  $('handoff').style.display = '';
+  window.scrollTo(0, 0);
+}
+$('handoff-go').onclick = () => { $('handoff').style.display = 'none'; };
+
+$('stop').onclick = () => confirmModal('End the game now?', 'Scores stand as they are — no leftover-tile penalties.', 'End game',
+  () => { game = WT.stop(game).state; saveGame(); showGame(false); }, 'danger');
+$('rematch').onclick = () => startGame(game.players.map((p) => p.name));
+$('new-game').onclick = () => {
+  localStorage.removeItem(SAVE_KEY);
+  $('v-game').style.display = 'none';
+  $('v-setup').style.display = '';
+  count = game.players.length;
+  paintSetup();
+};
+
+/* ---------- boot ---------- */
+(() => {
+  const saved = loadGame();
+  count = Math.min(4, Math.max(2, (saved && saved.players.length) || names.filter(Boolean).length || 2));
+  paintSetup();
+})();
+</script>
+<script src="../wakelock.js"></script>
+</body>
+</html>

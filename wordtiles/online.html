@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Word Tiles — Online</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>Online</h1>
+    <a class="back" href="index.html">← Word Tiles</a>
+  </div>
+
+  <!-- Entry -->
+  <div id="v-entry">
+    <div class="sub">Everyone on their own phone — play live or a move a day</div>
+    <div class="panel">
+      <button class="btn wide" id="host">Host a new game</button>
+      <div class="spacer"></div>
+      <div class="row" style="margin-bottom:0">
+        <input class="text" id="join-code" maxlength="3" placeholder="ABC" autocomplete="off"
+               style="flex:1;text-transform:uppercase;letter-spacing:.3em;text-align:center;font-weight:700" />
+        <button class="btn" id="join">Join</button>
+      </div>
+      <div class="message" id="entry-msg"></div>
+    </div>
+    <div class="panel" id="my-games-panel" style="display:none">
+      <div class="lbl" style="margin-bottom:8px">Your games</div>
+      <div class="game-list" id="my-games"></div>
+    </div>
+  </div>
+
+  <!-- Lobby -->
+  <div class="panel" id="v-lobby" style="display:none">
+    <div class="lbl center">Room code — share it out loud</div>
+    <div class="code-display" id="code"></div>
+    <button class="btn wide ghost" id="share">Share invite link</button>
+    <div class="player-list" id="players"></div>
+    <button class="btn wide" id="start" style="display:none">Start game</button>
+    <div class="message" id="lobby-msg"></div>
+    <div class="spacer"></div>
+    <button class="btn wide danger" id="leave">Leave room</button>
+  </div>
+
+  <!-- Game started without us: pick a seat (e.g. switched phones) -->
+  <div class="panel" id="v-claim" style="display:none">
+    <h2>This game has already started</h2>
+    <div class="lbl" style="margin-bottom:12px">If you’re one of these players on a new device, tap your name to take over your seat.</div>
+    <div class="game-list" id="seats"></div>
+    <div class="spacer"></div>
+    <button class="btn wide ghost" id="claim-back">Back</button>
+  </div>
+
+  <!-- Game -->
+  <div id="v-game" style="display:none">
+    <div class="scores" id="scores"></div>
+    <div class="status" id="status"></div>
+    <div id="final-panel" class="panel" style="display:none">
+      <div id="final"></div>
+      <div class="spacer"></div>
+      <button class="btn wide" id="rematch">Play again, same players</button>
+    </div>
+    <div class="board-wrap" id="board-wrap"><div class="wt-board" id="board"></div></div>
+    <div class="preview" id="preview"></div>
+    <div class="rack" id="rack"></div>
+    <div class="actions">
+      <button class="btn" id="play">Play</button>
+      <button class="btn ghost" id="recall">Recall</button>
+      <button class="btn ghost" id="shuffle">Shuffle</button>
+    </div>
+    <div class="actions-2">
+      <button class="btn ghost" id="exchange">Exchange</button>
+      <button class="btn ghost" id="pass">Pass</button>
+      <button class="btn ghost" id="zoom">🔍 Zoom</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="panel tight">
+      <ul class="log" id="log"></ul>
+    </div>
+    <div class="row">
+      <button class="btn ghost" id="to-list" style="flex:1">← My games</button>
+      <button class="btn danger" id="stop" style="flex:1">End game now</button>
+    </div>
+  </div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script src="words.js"></script>
+<script src="engine.js"></script>
+<script src="../profile.js"></script>
+<script src="core.js"></script>
+<script src="ui.js"></script>
+<script src="firebase-config.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const ROOMS_KEY = 'wordtiles-rooms';
+const STALE_MS = 30 * 86400000; // untouched this long, a code can be reused
+const name = ensurePlayerName();
+const settings = getSettings();
+const fb = fbBoot();
+const TS = () => firebase.database.ServerValue.TIMESTAMP;
+
+let uid = null;
+let code = null;
+let room = null;
+let roomRef = null;
+let game = null;       // normalized room.game
+let wasMyTurn = false;
+
+/* ---------- views ---------- */
+const VIEWS = ['v-entry', 'v-lobby', 'v-claim', 'v-game'];
+function show(view) {
+  VIEWS.forEach((v) => { $(v).style.display = v === view ? '' : 'none'; });
+}
+function setMsg(id, text, cls) {
+  $(id).textContent = text;
+  $(id).className = 'message ' + (cls || '');
+}
+
+async function ready() {
+  if (!fb) throw new Error('offline');
+  const u = await fb.authReady;
+  if (!u) throw new Error('auth');
+  uid = u.uid;
+}
+
+/* ---------- remembered games ---------- */
+function myRooms() {
+  try { return JSON.parse(localStorage.getItem(ROOMS_KEY)) || []; } catch (e) { return []; }
+}
+function setMyRooms(list) {
+  try { localStorage.setItem(ROOMS_KEY, JSON.stringify(list.slice(0, 12))); } catch (e) {}
+}
+const rememberRoom = (c) => setMyRooms([c, ...myRooms().filter((x) => x !== c)]);
+const forgetRoom = (c) => setMyRooms(myRooms().filter((x) => x !== c));
+
+async function paintMyGames() {
+  const list = myRooms();
+  if (!list.length || !fb) { $('my-games-panel').style.display = 'none'; return; }
+  try { await ready(); } catch (e) { return; }
+  const rows = [];
+  for (const c of list) {
+    let r = null;
+    try { r = (await fb.db.ref('wordtiles/rooms/' + c).once('value')).val(); } catch (e) { continue; }
+    if (!r) { forgetRoom(c); continue; }
+    let st, who, mine = false;
+    if (r.state === 'lobby' || !r.game) {
+      st = 'Waiting to start';
+      who = Object.values(r.players || {}).map((p) => p.name).join(', ');
+      if (!(r.players && r.players[uid])) { forgetRoom(c); continue; }
+    } else {
+      const g = WT.normalize(r.game);
+      if (!g.players.some((p) => p.id === uid)) { forgetRoom(c); continue; }
+      who = g.players.map((p) => `${p.name} ${p.score}`).join(' · ');
+      if (g.ended) st = `Finished — ${WT.winners(g).map((i) => g.players[i].name).join(' & ')} won`;
+      else if (g.players[g.current].id === uid) { st = 'Your turn!'; mine = true; }
+      else st = `${g.players[g.current].name}’s turn`;
+    }
+    rows.push(`<div class="game-row${mine ? ' mine' : ''}" data-code="${c}">` +
+      `<span class="code-chip">${c}</span><div class="info"><div class="st">${escapeHtml(st)}</div>` +
+      `<div class="who">${escapeHtml(who)}</div></div>` +
+      `<button class="forget" data-forget="${c}" title="Remove from this list">✕</button></div>`);
+  }
+  $('my-games').innerHTML = rows.join('');
+  $('my-games-panel').style.display = rows.length ? '' : 'none';
+}
+$('my-games').addEventListener('click', (e) => {
+  const f = e.target.closest('[data-forget]');
+  if (f) { forgetRoom(f.dataset.forget); paintMyGames(); return; }
+  const row = e.target.closest('[data-code]');
+  if (row) joinRoom(row.dataset.code);
+});
+
+/* ---------- entry ---------- */
+$('host').onclick = hostRoom;
+$('join').onclick = () => joinRoom($('join-code').value.trim().toUpperCase());
+$('join-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('join').click(); });
+
+async function hostRoom() {
+  setMsg('entry-msg', 'Creating room…');
+  try {
+    await ready();
+    let c, tries = 0;
+    for (;;) {
+      c = randomRoomCode();
+      const r = (await fb.db.ref('wordtiles/rooms/' + c).once('value')).val();
+      if (!r || Date.now() - (r.updatedAt || r.createdAt || 0) > STALE_MS || ++tries > 30) break;
+    }
+    await fb.db.ref('wordtiles/rooms/' + c).set({
+      createdAt: TS(), updatedAt: TS(),
+      host: uid, hostName: name,
+      state: 'lobby',
+      players: { [uid]: { name } },
+    });
+    enterRoom(c);
+  } catch (e) {
+    setMsg('entry-msg', 'Couldn’t create a room — check your connection.', 'err');
+  }
+}
+
+async function joinRoom(c) {
+  if (!/^[A-Z]{3}$/.test(c)) return setMsg('entry-msg', 'Codes are 3 letters.', 'err');
+  setMsg('entry-msg', 'Joining…');
+  try {
+    await ready();
+    const r = (await fb.db.ref('wordtiles/rooms/' + c).once('value')).val();
+    if (!r) { forgetRoom(c); return setMsg('entry-msg', 'No room with that code.', 'err'); }
+    const member = r.players && r.players[uid];
+    if (r.state === 'lobby' && !member) {
+      if (Object.keys(r.players || {}).length >= 4) return setMsg('entry-msg', 'That room is full (4 players).', 'err');
+      await fb.db.ref(`wordtiles/rooms/${c}/players/${uid}`).set({ name });
+    }
+    setMsg('entry-msg', '');
+    enterRoom(c);
+  } catch (e) {
+    setMsg('entry-msg', 'Couldn’t join — check your connection.', 'err');
+  }
+}
+
+function enterRoom(c) {
+  if (roomRef) roomRef.off();
+  code = c;
+  rememberRoom(c);
+  history.replaceState(null, '', '#' + c);
+  $('code').textContent = c;
+  wasMyTurn = false;
+  roomRef = fb.db.ref('wordtiles/rooms/' + c);
+  roomRef.on('value', (snap) => {
+    room = snap.val();
+    render();
+  });
+}
+
+function exitRoom(msg) {
+  if (roomRef) roomRef.off();
+  roomRef = null; room = null; code = null; game = null;
+  history.replaceState(null, '', location.pathname);
+  document.title = 'Word Tiles — Online';
+  show('v-entry');
+  setMsg('entry-msg', msg || '', msg ? 'err' : '');
+  paintMyGames();
+}
+
+$('leave').onclick = () => {
+  if (room && room.host === uid) {
+    confirmModal('Close this room?', 'You’re the host — leaving closes the room for everyone.', 'Close room', () => {
+      const c = code;
+      forgetRoom(c);
+      fb.db.ref('wordtiles/rooms/' + c).remove().catch(() => {});
+      exitRoom();
+    }, 'danger');
+    return;
+  }
+  const c = code;
+  forgetRoom(c);
+  fb.db.ref(`wordtiles/rooms/${c}/players/${uid}`).remove().catch(() => {});
+  exitRoom();
+};
+$('to-list').onclick = () => exitRoom();
+$('claim-back').onclick = () => { forgetRoom(code); exitRoom(); };
+
+$('share').onclick = async () => {
+  const url = location.origin + location.pathname + '#' + code;
+  try {
+    if (navigator.share) await navigator.share({ title: 'Word Tiles', text: `Join my Word Tiles game — room ${code}`, url });
+    else { await navigator.clipboard.writeText(url); setMsg('lobby-msg', 'Link copied!', 'ok'); }
+  } catch (e) {}
+};
+
+/* ---------- lobby ---------- */
+$('start').onclick = () => {
+  const seats = Object.entries(room.players || {}).map(([id, p]) => ({ id, name: p.name }));
+  if (seats.length < 2 || seats.length > 4) return;
+  for (let i = seats.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [seats[i], seats[j]] = [seats[j], seats[i]];
+  }
+  roomRef.update({ state: 'playing', game: WT.newGame(seats), updatedAt: TS() });
+};
+
+function renderLobby() {
+  show('v-lobby');
+  const players = Object.values(room.players || {});
+  $('players').innerHTML = players.map((p) => `<span class="player-pill">${escapeHtml(p.name)}</span>`).join('');
+  const isHost = room.host === uid;
+  $('start').style.display = isHost ? '' : 'none';
+  $('start').disabled = players.length < 2;
+  if (isHost) setMsg('lobby-msg', players.length < 2 ? 'Waiting for players to join (2–4)…' : 'Ready when you are!');
+  else setMsg('lobby-msg', `Waiting for ${room.hostName} to start…`);
+}
+
+/* ---------- claim a seat ---------- */
+function renderClaim() {
+  show('v-claim');
+  $('seats').innerHTML = game.players.map((p, i) =>
+    `<div class="game-row" data-seat="${i}"><div class="info"><div class="st">${escapeHtml(p.name)}</div>` +
+    `<div class="who">${p.score} points</div></div></div>`).join('');
+}
+$('seats').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-seat]');
+  if (!row) return;
+  const i = Number(row.dataset.seat);
+  const oldId = game.players[i].id;
+  const seatName = game.players[i].name;
+  confirmModal(`Play as ${seatName}?`, 'This moves that seat to this device.', 'Take seat', async () => {
+    const res = await roomRef.child('game').transaction((cur) => {
+      if (!cur) return;
+      const g = WT.normalize(cur);
+      if (!g.players[i] || g.players[i].id !== oldId) return;
+      g.players[i].id = uid;
+      return g;
+    });
+    if (!res.committed) return;
+    const patch = { [`players/${uid}`]: { name: seatName }, [`players/${oldId}`]: null, updatedAt: TS() };
+    if (room.host === oldId) patch.host = uid;
+    roomRef.update(patch);
+  });
+});
+
+/* ---------- game ---------- */
+const ui = createGameUI({
+  boardWrap: $('board-wrap'), board: $('board'), rack: $('rack'), preview: $('preview'),
+  play: $('play'), recall: $('recall'), shuffle: $('shuffle'),
+  exchange: $('exchange'), pass: $('pass'), zoom: $('zoom'),
+}, {
+  isWord,
+  preview: settings.preview,
+  onPlay: (pl) => move((g) => WT.play(g, pl, isWord)),
+  onExchange: (tiles) => move((g) => WT.exchange(g, tiles)),
+  onPass: () => move((g) => WT.pass(g)),
+});
+
+// Applies a move inside a transaction, so it only lands if the game is still
+// at the turn this phone saw and it's still our turn — a double tap or a
+// second device can't move twice.
+async function move(fn) {
+  const expect = game.turn;
+  let err = null;
+  try {
+    const res = await roomRef.child('game').transaction((cur) => {
+      if (!cur) return;
+      const g = WT.normalize(cur);
+      if (g.turn !== expect || !g.players[g.current] || g.players[g.current].id !== uid) {
+        err = 'The game moved on — have another look.';
+        return;
+      }
+      const r = fn(g);
+      if (!r.ok) { err = r.error; return; }
+      err = null;
+      return r.state;
+    });
+    if (!res.committed) return err || 'Couldn’t save that move — try again.';
+    roomRef.update({ updatedAt: TS() }).catch(() => {});
+    return null;
+  } catch (e) {
+    return 'Couldn’t save that move — check your connection.';
+  }
+}
+
+$('stop').onclick = () => confirmModal('End the game for everyone?', 'Scores stand as they are — no leftover-tile penalties.', 'End game', () => {
+  roomRef.child('game').transaction((cur) => (cur && !cur.ended ? WT.stop(cur).state : undefined));
+}, 'danger');
+
+$('rematch').onclick = () => {
+  roomRef.child('game').transaction((cur) => {
+    if (!cur || !cur.ended) return;
+    const g = WT.normalize(cur);
+    return WT.newGame(g.players.map((p) => ({ id: p.id, name: p.name })));
+  }).then(() => roomRef.update({ updatedAt: TS() })).catch(() => {});
+};
+
+function renderGame(mySeat) {
+  show('v-game');
+  const ended = !!game.ended;
+  const myTurn = !ended && game.current === mySeat;
+  renderScores($('scores'), game, mySeat);
+  renderLog($('log'), game);
+  $('final-panel').style.display = ended ? '' : 'none';
+  if (ended) renderFinal($('final'), game);
+  $('stop').style.display = ended ? 'none' : '';
+  const turnName = game.players[game.current].name;
+  $('status').innerHTML = `<span class="code-chip">${code}</span> · ` +
+    (ended ? 'Game over' : myTurn ? 'Your turn!' : `Waiting for ${escapeHtml(turnName)}…`);
+  $('status').className = 'status' + (myTurn ? ' mine' : '');
+  document.title = myTurn ? '● Your turn — Word Tiles' : 'Word Tiles — Online';
+  if (myTurn && !wasMyTurn && game.turn > 0 && navigator.vibrate) navigator.vibrate(120);
+  wasMyTurn = myTurn;
+  ui.update(game, mySeat, myTurn);
+}
+
+function render() {
+  if (!code) return;
+  if (!room) return exitRoom('That room has closed.');
+  if (room.state !== 'playing' || !room.game) return renderLobby();
+  game = WT.normalize(room.game);
+  const mySeat = game.players.findIndex((p) => p.id === uid);
+  if (mySeat < 0) return renderClaim();
+  renderGame(mySeat);
+}
+
+/* ---------- boot: room from the link / a refresh, else the list ---------- */
+(async () => {
+  if (!fb) { setMsg('entry-msg', 'Online play needs a connection. Pass & Play works offline.', 'err'); return; }
+  const c = location.hash.slice(1).toUpperCase();
+  if (/^[A-Z]{3}$/.test(c)) joinRoom(c);
+  else paintMyGames();
+})();
+</script>
+<script src="../wakelock.js"></script>
+</body>
+</html>

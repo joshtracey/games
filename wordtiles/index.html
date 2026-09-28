@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Word Tiles</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <h1>Word Tiles</h1>
+    <a class="back" href="../">← All games</a>
+  </div>
+  <div class="sub">Build crossing words on a 15×15 board — 2 to 4 players</div>
+
+  <nav class="menu">
+    <a href="local.html">
+      <div class="icon">🤝</div>
+      <div><div class="m-name">Pass &amp; Play</div><div class="m-desc">One device passed around the table — works offline</div></div>
+    </a>
+    <a href="online.html">
+      <div class="icon">🌐</div>
+      <div><div class="m-name">Online</div><div class="m-desc" id="online-desc">Everyone on their own phone — rooms with a 3-letter code</div></div>
+    </a>
+    <a href="settings.html">
+      <div class="icon">⚙️</div>
+      <div><div class="m-name">Settings</div><div class="m-desc" id="settings-desc">Name, score preview, hidden tiles</div></div>
+    </a>
+    <a href="../rules/#wordtiles">
+      <div class="icon">📖</div>
+      <div><div class="m-name">How to play</div><div class="m-desc">Placing tiles, bonus squares, scoring, the end game</div></div>
+    </a>
+  </nav>
+</main>
+<script src="../profile.js"></script>
+<script src="core.js"></script>
+<script>
+  const s = getSettings();
+  if (s.name) {
+    document.getElementById('settings-desc').textContent =
+      `${s.name} · preview ${s.preview ? 'on' : 'off'} · hide tiles ${s.hideRack ? 'on' : 'off'}`;
+  }
+</script>
+</body>
+</html>

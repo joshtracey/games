@@ -107,6 +107,15 @@
           ".validate": "$code.matches(/^[A-Z]{3}$/)"
         }
       }
+    },
+    "wordtiles": {
+      "rooms": {
+        "$code": {
+          ".read": true,
+          ".write": "auth != null",
+          ".validate": "$code.matches(/^[A-Z]{3}$/)"
+        }
+      }
     }
   }
 }
